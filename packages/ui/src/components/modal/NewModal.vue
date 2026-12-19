@@ -46,7 +46,7 @@
 					tabindex="-1"
 					:aria-labelledby="hideHeader ? undefined : headerId"
 					:aria-label="hideHeader ? header : undefined"
-					class="modal-body flex flex-col bg-bg-raised rounded-2xl border border-solid border-surface-5 outline-none"
+					class="modal-body flex flex-col bg-bg-raised rounded-2xl border border-surface-5 outline-none"
 					:class="{ 'changing-stage': contentTransitioning, resizing }"
 					:inert="contentTransitioning"
 					:style="sheetDragStyle"
@@ -60,7 +60,7 @@
 					<div
 						v-if="!hideHeader"
 						data-tauri-drag-region
-						class="grid grid-cols-[1fr_auto] items-center gap-4 p-6 border-solid border-0 border-b-[1px] border-surface-5 max-w-full"
+						class="grid grid-cols-[1fr_auto] items-center gap-4 p-6 border-0 border-b border-surface-5 max-w-full"
 					>
 						<div :id="headerId" class="flex text-wrap break-words items-center gap-3 min-w-0">
 							<slot name="title">
@@ -159,7 +159,7 @@
 					<div
 						v-if="$slots.actions"
 						:class="{
-							'pt-4 border-0 border-t border-solid border-surface-5': actionsDivider,
+							'pt-4 border-0 border-t border-surface-5': actionsDivider,
 							'pt-3': !actionsDivider && !props.noPadding,
 						}"
 						class="p-4"
@@ -209,6 +209,8 @@ const props = withDefaults(
 		danger?: boolean
 		fade?: 'standard' | 'warning' | 'danger'
 		closeOnEsc?: boolean
+		/** Handles Escape in place of the default close action. */
+		onEscape?: () => void
 		closeOnClickOutside?: boolean
 		warnOnClose?: boolean
 		header?: string
@@ -787,7 +789,17 @@ function handleWindowKeyDown(event: KeyboardEvent) {
 	}
 
 	if (props.closeOnEsc && event.key === 'Escape' && props.closable) {
-		hide()
+		if (!props.onEscape) {
+			hide()
+		} else if (
+			!props.disableClose &&
+			!contentTransitioning.value &&
+			!event.repeat &&
+			!event.isComposing
+		) {
+			event.preventDefault()
+			props.onEscape()
+		}
 	}
 }
 
@@ -831,7 +843,7 @@ defineOptions({
 })
 </script>
 
-<style lang="scss" scoped>
+<style scoped>
 .tauri-overlay {
 	position: fixed;
 	visibility: hidden;
@@ -853,15 +865,15 @@ defineOptions({
 	visibility: hidden;
 	pointer-events: none;
 	transition: all 0.2s ease-out;
-	//transform: translate(
-	//    calc((-50vw + var(--_mouse-x, 50vw) * 1px) / 2),
-	//    calc((-50vh + var(--_mouse-y, 50vh) * 1px) / 2)
-	//  )
-	//  scaleX(0.8) scaleY(0.5);
+	/*transform: translate( */
+	/*    calc((-50vw + var(--_mouse-x, 50vw) * 1px) / 2), */
+	/*    calc((-50vh + var(--_mouse-y, 50vh) * 1px) / 2) */
+	/*  ) */
+	/*  scaleX(0.8) scaleY(0.5); */
 	border-radius: 180px;
-	//filter: blur(5px);
+	/*filter: blur(5px); */
 
-	// Fade variants
+	/* Fade variants */
 	&.standard {
 		background: linear-gradient(to bottom, rgba(29, 48, 43, 0.52) 0%, rgba(14, 21, 26, 0.95) 100%);
 	}
@@ -926,8 +938,8 @@ defineOptions({
 	> .modal-body {
 		position: fixed;
 		box-shadow: 4px 4px 26px 10px rgba(0, 0, 0, 0.08);
-		max-height: calc(100% - 2 * var(--gap-lg));
-		max-width: min(var(--modal-max-width), calc(100% - 2 * var(--gap-lg)));
+		max-height: calc(100dvh - 6rem);
+		max-width: min(var(--modal-max-width), calc(100vw - 6rem));
 		overflow-y: hidden;
 		overflow-x: hidden;
 		width: var(--modal-width);
@@ -952,7 +964,7 @@ defineOptions({
 		&.changing-stage {
 			transition: none;
 
-			> * {
+			& > * {
 				opacity: 0;
 			}
 		}
@@ -963,6 +975,8 @@ defineOptions({
 
 		@media screen and (max-width: 640px) {
 			width: calc(100% - 2 * var(--gap-lg));
+			max-height: calc(100% - 2 * var(--gap-lg));
+			max-width: min(var(--modal-max-width), calc(100% - 2 * var(--gap-lg)));
 		}
 	}
 }
@@ -990,6 +1004,10 @@ defineOptions({
 		border-radius: 20px 20px 0 0;
 		scale: 1;
 		translate: 0 100%;
+		transition:
+			translate 0.3s cubic-bezier(0.32, 0.72, 0, 1),
+			opacity 0.2s ease-in-out,
+			visibility 0.3s ease-in-out;
 
 		> [data-modal-content] {
 			display: flex;

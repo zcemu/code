@@ -4,6 +4,7 @@ import {
 	Admonition,
 	Avatar,
 	Button,
+	ButtonLink,
 	defineMessages,
 	injectNotificationManager,
 	Input,
@@ -13,9 +14,9 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 
 import ModalWrapper from '@/components/ui/modal/ModalWrapper.vue'
+import { worldKeys } from '@/features/worlds/queries'
 import { getInstanceIconUrl, list } from '@/helpers/instance'
-import { add_server_to_instance, get_instance_worlds } from '@/helpers/worlds.ts'
-import { instanceKeys } from '@/pages/instance/query-options'
+import { addServerToInstance, getInstanceWorlds } from '@/platform/app-lib/worlds/commands'
 
 const { handleError } = injectNotificationManager()
 const { formatMessage } = useVIntl()
@@ -62,7 +63,7 @@ defineExpose({
 				instance.added = false
 
 				try {
-					const worlds = await get_instance_worlds(instance.id)
+					const worlds = await getInstanceWorlds(instance.id)
 					instance.added = worlds.some(
 						(w) => w.type === 'server' && w.address === serverAddress.value,
 					)
@@ -80,9 +81,9 @@ defineExpose({
 async function addServer(instance) {
 	instance.adding = true
 	try {
-		await add_server_to_instance(instance.id, serverName.value, serverAddress.value, 'prompt')
+		await addServerToInstance(instance.id, serverName.value, serverAddress.value, 'prompt')
 		instance.added = true
-		await queryClient.invalidateQueries({ queryKey: instanceKeys.worlds(instance.id) })
+		await queryClient.invalidateQueries({ queryKey: worldKeys.instance(instance.id) })
 	} catch (err) {
 		handleError(err)
 	}
@@ -111,8 +112,9 @@ async function addServer(instance) {
 					:key="instance.id"
 					class="flex w-full items-center justify-between gap-2 bg-bg-raised text-icon shadow-none"
 				>
-					<router-link
-						class="btn btn-transparent p-2 text-left"
+					<ButtonLink
+						type="quiet"
+						class="!justify-start p-2 text-left"
 						:to="`/instance/${encodeURIComponent(instance.id)}`"
 						@click="modal.hide()"
 					>
@@ -122,7 +124,7 @@ async function addServer(instance) {
 							pad-transparent-corners
 						/>
 						{{ instance.name }}
-					</router-link>
+					</ButtonLink>
 					<Button :disabled="instance.added || instance.adding" @click="addServer(instance)">
 						<PlusIcon v-if="!instance.added && !instance.adding" />
 						<CheckIcon v-else-if="instance.added" />
@@ -134,7 +136,7 @@ async function addServer(instance) {
 					</Button>
 				</div>
 			</div>
-			<div class="input-group push-right">
+			<div class="input-group justify-end">
 				<Button @click="modal.hide()">{{ formatMessage(messages.cancel) }}</Button>
 			</div>
 		</div>

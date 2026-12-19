@@ -12,7 +12,7 @@
 					<div class="m-0">
 						Edit the Minecraft server properties file here, or use the
 						<AutoLink
-							class="goto-link !inline-block"
+							class="text-blue hover:underline focus-visible:underline"
 							:to="filesTabLink"
 							@click="onFilesTabLinkClick"
 						>
@@ -20,7 +20,7 @@
 						</AutoLink>
 						to edit the full file. If you're unsure about a setting, the
 						<AutoLink
-							class="goto-link !inline-block"
+							class="text-blue hover:underline focus-visible:underline"
 							to="https://minecraft.wiki/w/Server.properties"
 							target="_blank"
 						>
@@ -54,7 +54,7 @@
 							<div class="flex w-full flex-col gap-1.5">
 								<div v-if="isPropertyVisible('gamemode')" class="flex flex-col gap-2.5 my-1">
 									<span class="font-semibold text-contrast">Gamemode</span>
-									<Chips
+									<SegmentedControl
 										v-model="combinedGamemode"
 										:items="gamemodeItems"
 										:format-label="capitalize"
@@ -68,7 +68,7 @@
 									class="flex flex-col gap-2.5 my-1"
 								>
 									<span class="font-semibold text-contrast">Difficulty</span>
-									<Chips
+									<SegmentedControl
 										v-model="selectedDifficulty"
 										:items="difficultyItems"
 										:format-label="capitalize"
@@ -260,7 +260,7 @@
 							<div>
 								All other properties can be edited in server.properties via the
 								<AutoLink
-									class="goto-link !inline-block"
+									class="text-blue hover:underline focus-visible:underline"
 									:to="filesTabLink"
 									@click="onFilesTabLinkClick"
 								>
@@ -309,9 +309,9 @@ import {
 	Accordion,
 	Admonition,
 	AutoLink,
-	Chips,
 	InlineValidationMessage,
 	Input,
+	SegmentedControl,
 	Toggle,
 } from '#ui/components'
 import SaveBanner from '#ui/components/servers/SaveBanner.vue'
