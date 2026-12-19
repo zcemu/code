@@ -1,4 +1,3 @@
-
 name: Build Win64 Portable NoAds
 
 on:
@@ -56,10 +55,16 @@ jobs:
       - name: Set official Modrinth App version
         id: version
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $headers = @{
             "Accept" = "application/vnd.github+json"
             "User-Agent" = "zcemu-portable-build"
+          }
+
+          if ($env:GITHUB_TOKEN) {
+            $headers["Authorization"] = "Bearer $env:GITHUB_TOKEN"
           }
 
           $release = Invoke-RestMethod `
@@ -177,6 +182,112 @@ jobs:
             return content.replace(regex, replacement);
           }
 
+          function skipString(content, pos, quote) {
+            pos++;
+            while (pos < content.length) {
+              if (content[pos] === '\\') {
+                pos += 2;
+                continue;
+              }
+              if (content[pos] === quote) {
+                return pos + 1;
+              }
+              pos++;
+            }
+            return pos;
+          }
+
+          function replaceComputedDecl(content, varName, replacement, label) {
+            const startRegex = new RegExp(
+              `\\bconst\\s+${varName}(?:\\s*:\\s*[^=\\n]+)?\\s*=\\s*computed\\b`,
+              'g'
+            );
+            const matches = [...content.matchAll(startRegex)];
+            if (matches.length === 0) {
+              return null;
+            }
+            if (matches.length > 1) {
+              throw new Error(
+                `${label}: expected at most one match, found ${matches.length}`
+              );
+            }
+
+            const startIdx = matches[0].index;
+            let pos = startIdx + matches[0][0].length;
+
+            while (pos < content.length && /\s/.test(content[pos])) pos++;
+
+            // 兼容 TS 泛型，如 computed<boolean>(...)
+            if (content[pos] === '<') {
+              let angleDepth = 1;
+              pos++;
+              while (pos < content.length && angleDepth > 0) {
+                if (content[pos] === '=' && content[pos + 1] === '>') {
+                  pos += 2;
+                  continue;
+                }
+                if (content[pos] === '<') angleDepth++;
+                else if (content[pos] === '>') angleDepth--;
+                pos++;
+              }
+              while (pos < content.length && /\s/.test(content[pos])) pos++;
+            }
+
+            if (content[pos] !== '(') {
+              throw new Error(
+                `${label}: expected '(' after computed at index ${pos}`
+              );
+            }
+
+            let depth = 1;
+            pos++;
+            while (pos < content.length && depth > 0) {
+              const ch = content[pos];
+              const next = content[pos + 1];
+
+              if (ch === '/' && next === '/') {
+                pos += 2;
+                while (pos < content.length && content[pos] !== '\n') pos++;
+                continue;
+              }
+              if (ch === '/' && next === '*') {
+                pos += 2;
+                while (
+                  pos < content.length &&
+                  !(content[pos] === '*' && content[pos + 1] === '/')
+                ) {
+                  pos++;
+                }
+                pos += 2;
+                continue;
+              }
+              if (ch === "'" || ch === '"' || ch === '`') {
+                pos = skipString(content, pos, ch);
+                continue;
+              }
+              if (ch === '(') depth++;
+              else if (ch === ')') depth--;
+              pos++;
+            }
+
+            if (depth !== 0) {
+              throw new Error(`${label}: unbalanced parentheses in computed()`);
+            }
+
+            return (
+              content.slice(0, startIdx) + replacement + content.slice(pos)
+            );
+          }
+
+          function dumpAdContext(content, file) {
+            const lines = content
+              .split(/\r?\n/)
+              .map((line, idx) => `${idx + 1}: ${line}`)
+              .filter(line => /ad|plus/i.test(line));
+            console.error(`Diagnostic lines in ${file}:`);
+            console.error(lines.slice(0, 40).join('\n'));
+          }
+
           // A. Tauri 配置
           const configPath = 'apps/app/tauri.conf.json';
           const config = JSON.parse(readFile(configPath));
@@ -256,46 +367,90 @@ jobs:
           const appVuePath = 'apps/app-frontend/src/App.vue';
           let appVue = readFile(appVuePath);
 
-          appVue = replaceOnce(
+          const patchedShowAd = replaceComputedDecl(
             appVue,
-            /const showAd\s*=\s*computed\(\s*\(\)\s*=>\s*sidebarVisible\.value\s*&&\s*!hasPlus\.value\s*&&\s*credentials\.value\s*!==\s*undefined,\s*\)/m,
+            'showAd',
             'const showAd = computed(() => false)',
             'Frontend showAd'
           );
 
-          appVue = replaceOnce(
+          if (patchedShowAd !== null) {
+            appVue = patchedShowAd;
+          } else if (/:show-ad="[^"]*"|:showAd="[^"]*"/.test(appVue)) {
+            appVue = appVue.replace(
+              /(:show-ad|:showAd)="[^"]*"/g,
+              '$1="false"'
+            );
+            console.log('Frontend showAd patched via template prop fallback');
+          } else {
+            dumpAdContext(appVue, appVuePath);
+            throw new Error('Frontend showAd: pattern not found in App.vue');
+          }
+
+          const patchedConsent = replaceComputedDecl(
             appVue,
-            /const adConsentAvailable\s*=\s*computed\(\s*\(\)\s*=>\s*credentials\.value\s*!==\s*undefined\s*&&\s*!hasPlus\.value\s*\)/m,
+            'adConsentAvailable',
             'const adConsentAvailable = computed(() => false)',
             'Frontend ad consent'
           );
 
-          writeFile(appVuePath, appVue);
-
-          // E. 广告辅助函数改为空操作
-          const adsPath = 'apps/app-frontend/src/helpers/ads.js';
-          const originalAds = readFile(adsPath);
-
-          const exportedFunctions = [
-            ...originalAds.matchAll(
-              /^\s*export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/gm
-            )
-          ].map(match => match[1]);
-
-          if (exportedFunctions.length === 0) {
-            throw new Error('No exported ads functions found');
+          if (patchedConsent !== null) {
+            appVue = patchedConsent;
+          } else if (/\badConsentAvailable\b/.test(appVue)) {
+            dumpAdContext(appVue, appVuePath);
+            throw new Error(
+              'Frontend ad consent: adConsentAvailable exists but is not computed()'
+            );
+          } else {
+            console.log('Frontend adConsentAvailable not found in App.vue (skipped)');
           }
 
-          const uniqueFunctions = [...new Set(exportedFunctions)];
+          writeFile(appVuePath, appVue);
 
-          const stubCode = uniqueFunctions.map(name => {
-            const result =
-              name === 'should_show_ads_consent_popup'
-                ? 'false'
-                : 'undefined';
+          // E. 广告辅助函数改为空操作（兼容 .js / .ts 及箭头函数导出）
+          const adsPath = fs.existsSync('apps/app-frontend/src/helpers/ads.ts')
+            ? 'apps/app-frontend/src/helpers/ads.ts'
+            : 'apps/app-frontend/src/helpers/ads.js';
+          const isTsAds = adsPath.endsWith('.ts');
+          const originalAds = readFile(adsPath);
 
-            return `export async function ${name}(...args) { return ${result}; }`;
-          }).join('\n') + '\n';
+          const fnMap = new Map();
+
+          for (const match of originalAds.matchAll(
+            /^\s*export\s+(async\s+)?function\s+([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\(/gm
+          )) {
+            fnMap.set(match[2], Boolean(match[1]));
+          }
+
+          for (const match of originalAds.matchAll(
+            /^\s*export\s+const\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/gm
+          )) {
+            fnMap.set(match[1], Boolean(match[2]));
+          }
+
+          if (fnMap.size === 0) {
+            throw new Error(`No exported ads functions found in ${adsPath}`);
+          }
+
+          const stubCode =
+            [...fnMap.entries()]
+              .map(([name, isAsync]) => {
+                const result =
+                  name === 'should_show_ads_consent_popup' ||
+                  /^(should_|is_|has_|can_)/.test(name)
+                    ? 'false'
+                    : 'undefined';
+                const params = isTsAds ? '..._args: any[]' : '..._args';
+                const retType = isTsAds
+                  ? isAsync
+                    ? ': Promise<any>'
+                    : ': any'
+                  : '';
+                const asyncKw = isAsync ? 'async ' : '';
+
+                return `export ${asyncKw}function ${name}(${params})${retType} { return ${result}; }`;
+              })
+              .join('\n') + '\n';
 
           writeFile(adsPath, stubCode);
 
@@ -349,7 +504,7 @@ jobs:
           console.log('Portable DATA directory configured');
           console.log('Native ads plugin disabled');
           console.log('Frontend ads disabled');
-          console.log('Disabled ads helper functions:', uniqueFunctions.length);
+          console.log('Disabled ads helper functions:', fnMap.size);
           console.log('Plus Banner files modified:', bannerCount);
           console.log('All patches completed successfully');
           '@ | node -
@@ -490,7 +645,6 @@ jobs:
 
           Write-Host "SHA256: $hash"
 
-          
       - name: Delete previous Release and Tag
         shell: pwsh
         env:
@@ -511,7 +665,6 @@ jobs:
           else {
             Write-Host "No previous Release found."
           }
-
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
